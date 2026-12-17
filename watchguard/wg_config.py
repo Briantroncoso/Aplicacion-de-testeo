@@ -66,7 +66,8 @@ def load_config() -> dict:
         if os.environ.get(k):
             cfg[k] = os.environ[k]
     cfg.setdefault("WG_REGION", "usa")
-    cfg.setdefault("WG_PRODUCT", "wes")
+    cfg.setdefault("WG_DEFAULT_GROUP", "All\\Luna")
+    cfg.setdefault("WG_PRODUCT", "auto")
     return cfg
 
 

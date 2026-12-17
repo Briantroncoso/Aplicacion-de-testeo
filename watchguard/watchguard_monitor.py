@@ -18,7 +18,9 @@ Credenciales: SOLO por variables de entorno (nunca en el código ni en git).
     WG_ACCESS_PASSWORD  Password del Access ID
     WG_API_KEY          API Key
     WG_REGION           usa | deu | jpn   (por defecto usa)
-    WG_PRODUCT          wes (WatchGuard EPDR/EDR/EPP, por defecto) | aether (Panda Aether)
+    WG_PRODUCT          auto (por defecto, detecta) | wes (WatchGuard EPDR/EDR/EPP)
+                        | aether (Panda Adaptive Defense 360 / Aether)
+    WG_DEFAULT_GROUP    grupo(s) por defecto, separados por ';' (ej. All\\Luna)
     WG_WEBHOOK_URL      (opcional) webhook para notificar alertas
 
 Docs: https://www.watchguard.com/help/docs/API/Content/en-US/endpoint_security/WES_endpoint_security/v1/WES_endpoint_security.html
@@ -92,11 +94,15 @@ class WatchGuardAPI:
     PAGE = 1000
 
     def __init__(self, account_id, access_id, password, api_key,
-                 region="usa", product="wes", timeout=60):
+                 region="usa", product="auto", timeout=60):
         if region not in REGIONS:
             raise ValueError(f"Región inválida: {region} (usa|deu|jpn)")
         self.host = REGIONS[region]
-        self.base = f"https://{self.host}{PRODUCT_PATH[product]}/accounts/{account_id}"
+        if product not in PRODUCT_PATH and product != "auto":
+            raise ValueError(f"Producto inválido: {product} (auto|wes|aether)")
+        self.account_id = account_id
+        self.product = product
+        self._base = None if product == "auto" else self._base_for(product)
         self._access_id, self._password, self._api_key = access_id, password, api_key
         self.timeout = timeout
         self._token = None
@@ -110,6 +116,33 @@ class WatchGuardAPI:
         except urllib.error.HTTPError as e:
             detail = e.read().decode("utf-8", "replace")[:500]
             raise RuntimeError(f"HTTP {e.code} en {url.split('?')[0]}: {detail}") from None
+
+    def _base_for(self, product):
+        return f"https://{self.host}{PRODUCT_PATH[product]}/accounts/{self.account_id}"
+
+    @property
+    def base(self):
+        """Con product='auto' detecta si la cuenta usa la API de WatchGuard
+        Endpoint Security (EPDR/EDR/EPP) o la de Panda Aether (Adaptive Defense 360)."""
+        if self._base is None:
+            errors = []
+            for prod in ("wes", "aether"):
+                self._base = self._base_for(prod)
+                try:
+                    self._request("GET", f"{self._base}/devices?$top=1",
+                                  self._auth_headers())
+                    self.product = prod
+                    return self._base
+                except RuntimeError as e:
+                    errors.append(f"{prod}: {e}")
+            self._base = None
+            raise RuntimeError("No se pudo detectar el producto. " + " | ".join(errors))
+        return self._base
+
+    def _auth_headers(self):
+        return {"Accept": "application/json", "Content-Type": "application/json",
+                "WatchGuard-API-Key": self._api_key,
+                "Authorization": f"Bearer {self.token()}"}
 
     def token(self):
         if self._token:
@@ -130,11 +163,7 @@ class WatchGuardAPI:
             # La API usa parámetros OData con '$' literal
             q = "?" + "&".join(f"{k}={urllib.parse.quote(str(v), safe='+')}"
                                for k, v in params.items())
-        return self._request("GET", f"{self.base}{path}{q}",
-                             {"Accept": "application/json",
-                              "Content-Type": "application/json",
-                              "WatchGuard-API-Key": self._api_key,
-                              "Authorization": f"Bearer {self.token()}"})
+        return self._request("GET", f"{self.base}{path}{q}", self._auth_headers())
 
     def _paged(self, path, extra=None):
         out, skip = [], 0
@@ -446,7 +475,7 @@ def main(argv=None):
                      f"Regístralas con: python3 {Path(__file__).parent / 'registrar_api.py'}")
         api = WatchGuardAPI(cfg["WG_ACCOUNT_ID"], cfg["WG_ACCESS_ID"],
                             cfg["WG_ACCESS_PASSWORD"], cfg["WG_API_KEY"],
-                            cfg.get("WG_REGION", "usa"), cfg.get("WG_PRODUCT", "wes"))
+                            cfg.get("WG_REGION", "usa"), cfg.get("WG_PRODUCT", "auto"))
         now = None
 
     if a.list_groups:

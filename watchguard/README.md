@@ -73,4 +73,7 @@ schtasks /create /sc hourly /tn "WatchGuard Monitor" /tr "python C:\ruta\repo\wa
 | Eventos | `GET …/accounts/{accountId}/securityevents/{type}/export/{period}` (period 1 o 7) |
 
 El grupo se toma del campo `custom_group_folder_path` del dispositivo (ej. `All\Peru\Servidores`).
-Para Panda Aether usar `WG_PRODUCT=aether` (ruta `/rest/aether-endpoint-security/aether-mgmt/api/v1`).
+Producto: por defecto `auto` detecta si la cuenta usa WatchGuard EPDR/EDR/EPP (`/rest/endpoint-security/...`)
+o Panda Adaptive Defense 360 / Aether (`/rest/aether-endpoint-security/aether-mgmt/api/v1`) y guarda el detectado.
+
+Valores por defecto de esta instalación: región `usa`, grupo `All\Luna`, producto `auto`.

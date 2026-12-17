@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import wg_config as C  # noqa: E402
 from watchguard_monitor import REGIONS, WatchGuardAPI, group_of  # noqa: E402
 
-PRODUCTS = {"wes": "WatchGuard EPDR / EDR / EPP / Advanced EPDR",
+PRODUCTS = {"auto": "Detectar automáticamente (recomendado)",
+            "wes": "WatchGuard EPDR / EDR / EPP / Advanced EPDR",
             "aether": "Panda Adaptive Defense / Endpoint Protection (Aether)"}
 
 
@@ -34,7 +35,7 @@ PRODUCTS = {"wes": "WatchGuard EPDR / EDR / EPP / Advanced EPDR",
 def build_api(cfg) -> WatchGuardAPI:
     return WatchGuardAPI(cfg["WG_ACCOUNT_ID"], cfg["WG_ACCESS_ID"],
                          cfg["WG_ACCESS_PASSWORD"], cfg["WG_API_KEY"],
-                         cfg.get("WG_REGION", "usa"), cfg.get("WG_PRODUCT", "wes"))
+                         cfg.get("WG_REGION", "usa"), cfg.get("WG_PRODUCT", "auto"))
 
 
 def test_connection(cfg) -> dict:
@@ -52,8 +53,10 @@ def test_connection(cfg) -> dict:
                                     f"(API Key, Account ID o producto): {e}",
                 "groups": Counter()}
     groups = Counter(group_of(d) for d in devices)
-    return {"ok": True, "msg": f"Conexión OK: {len(devices)} equipos en {len(groups)} grupos.",
-            "groups": groups}
+    cfg["WG_PRODUCT"] = api.product  # guardar el producto detectado
+    return {"ok": True, "msg": f"Conexión OK ({PRODUCTS.get(api.product, api.product)}): "
+                               f"{len(devices)} equipos en {len(groups)} grupos.",
+            "groups": groups, "product": api.product}
 
 
 def print_groups(groups: Counter):
@@ -99,7 +102,7 @@ def register_cli():
     cfg = dict(cur)
     cfg["WG_REGION"] = choose("Región de la cuenta:",
                               {k: v for k, v in REGIONS.items()}, cur.get("WG_REGION", "usa"))
-    cfg["WG_PRODUCT"] = choose("Producto:", PRODUCTS, cur.get("WG_PRODUCT", "wes"))
+    cfg["WG_PRODUCT"] = choose("Producto:", PRODUCTS, cur.get("WG_PRODUCT", "auto"))
     cfg["WG_ACCOUNT_ID"] = ask("Account ID (WGC-x-xxxx o ACC-xxxx)", cur.get("WG_ACCOUNT_ID", ""))
     cfg["WG_ACCESS_ID"] = ask("Access ID", cur.get("WG_ACCESS_ID", ""))
     cfg["WG_ACCESS_PASSWORD"] = ask("Password del Access ID", cur.get("WG_ACCESS_PASSWORD", ""),
@@ -202,6 +205,9 @@ def register_gui():
         if not res["ok"] and not messagebox.askyesno(
                 "Conexión fallida", "La prueba falló. ¿Guardar de todos modos?"):
             return
+        if res.get("product"):
+            cfg["WG_PRODUCT"] = res["product"]
+            vars_["WG_PRODUCT"].set(res["product"])
         try:
             p = C.save_config(cfg, use_keyring=use_kr.get())
         except Exception as e:
