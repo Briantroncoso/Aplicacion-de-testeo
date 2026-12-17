@@ -424,44 +424,72 @@ def main(argv=None):
     ap.add_argument("--json", dest="json_out", help="Guardar reporte completo en JSON")
     ap.add_argument("--md", dest="md_out", help="Guardar reporte en Markdown")
     ap.add_argument("--notify", action="store_true", help="Enviar a WG_WEBHOOK_URL")
+    ap.add_argument("--list-groups", action="store_true",
+                    help="Listar grupos de endpoints y salir")
+    ap.add_argument("--every", type=int, default=0, metavar="MIN",
+                    help="Modo continuo: repetir cada MIN minutos (implica --only-new)")
     ap.add_argument("--mock", action="store_true", help="Usar datos de prueba")
     a = ap.parse_args(argv)
 
     if a.mock:
         api = MockAPI()
         now = datetime(2026, 12, 17, 12, tzinfo=timezone.utc)
+        cfg = {}
     else:
-        missing = [v for v in ("WG_ACCOUNT_ID", "WG_ACCESS_ID", "WG_ACCESS_PASSWORD",
-                               "WG_API_KEY") if not os.environ.get(v)]
+        # Credenciales: registro (registrar_api.py) y/o variables de entorno
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import wg_config
+        cfg = wg_config.load_config()
+        missing = wg_config.missing_required(cfg)
         if missing:
-            sys.exit(f"Faltan variables de entorno: {', '.join(missing)}")
-        api = WatchGuardAPI(os.environ["WG_ACCOUNT_ID"], os.environ["WG_ACCESS_ID"],
-                            os.environ["WG_ACCESS_PASSWORD"], os.environ["WG_API_KEY"],
-                            os.environ.get("WG_REGION", "usa"),
-                            os.environ.get("WG_PRODUCT", "wes"))
+            sys.exit(f"Faltan credenciales: {', '.join(missing)}.\n"
+                     f"Regístralas con: python3 {Path(__file__).parent / 'registrar_api.py'}")
+        api = WatchGuardAPI(cfg["WG_ACCOUNT_ID"], cfg["WG_ACCESS_ID"],
+                            cfg["WG_ACCESS_PASSWORD"], cfg["WG_API_KEY"],
+                            cfg.get("WG_REGION", "usa"), cfg.get("WG_PRODUCT", "wes"))
         now = None
 
+    if a.list_groups:
+        for g, n in sorted(Counter(group_of(d) for d in api.devices()).items()):
+            print(f"{n:>5}  {g}")
+        return 0
+
+    groups = a.group or [g.strip() for g in (cfg.get("WG_DEFAULT_GROUP") or "").split(";")
+                         if g.strip()]
     types = [int(x) for x in a.event_types.split(",") if x.strip()]
-    report = run(api, a.group, a.period, types, a.offline_days, now)
+    webhook = cfg.get("WG_WEBHOOK_URL") or os.environ.get("WG_WEBHOOK_URL")
 
-    alerts = [x for x in report["alerts"]
-              if SEV_ORDER[x["severity"]] <= SEV_ORDER[a.min_severity]]
-    if a.only_new:
-        alerts = new_alerts(alerts, a.state_file)
+    def cycle(only_new):
+        if hasattr(api, "_token"):
+            api._token = None  # el token dura 1 h: renovar en cada ciclo
+        report = run(api, groups, a.period, types, a.offline_days, now)
+        alerts = [x for x in report["alerts"]
+                  if SEV_ORDER[x["severity"]] <= SEV_ORDER[a.min_severity]]
+        if only_new:
+            alerts = new_alerts(alerts, a.state_file)
+        md = to_markdown(report, alerts)
+        print(md, flush=True)
+        if a.json_out:
+            Path(a.json_out).write_text(json.dumps(report, indent=2, ensure_ascii=False))
+        if a.md_out:
+            Path(a.md_out).write_text(md)
+        if a.notify and alerts:
+            if not webhook:
+                sys.exit("--notify requiere un webhook (regístralo con registrar_api.py)")
+            notify_webhook(webhook, md)
+        return 2 if any(x["severity"] == "CRITICA" for x in alerts) else 0
 
-    md = to_markdown(report, alerts)
-    print(md)
-    if a.json_out:
-        Path(a.json_out).write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    if a.md_out:
-        Path(a.md_out).write_text(md)
-    if a.notify and alerts:
-        url = os.environ.get("WG_WEBHOOK_URL")
-        if not url:
-            sys.exit("--notify requiere WG_WEBHOOK_URL")
-        notify_webhook(url, md)
+    if a.every > 0:
+        import time
+        print(f"Modo continuo: cada {a.every} min. Ctrl+C para detener.", flush=True)
+        while True:
+            try:
+                cycle(True)
+            except Exception as e:  # no detener el servicio por un fallo puntual
+                print(f"[{datetime.now(timezone.utc).isoformat()}] Error: {e}", flush=True)
+            time.sleep(a.every * 60)
     # Código de salida útil para cron/CI: 2 si hay alertas críticas
-    return 2 if any(x["severity"] == "CRITICA" for x in alerts) else 0
+    return cycle(a.only_new)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,3 @@
+# El monitor y el registro usan solo la librería estándar de Python (3.8+).
+# Opcional: guardar secretos en el llavero del sistema (recomendado).
+keyring>=24

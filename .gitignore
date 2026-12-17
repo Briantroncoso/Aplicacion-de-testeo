@@ -163,3 +163,4 @@ cython_debug/
 .wg_alert_state.json
 reporte*.json
 reporte*.md
+credentials.env
